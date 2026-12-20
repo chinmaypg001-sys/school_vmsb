@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1d4ed8">
+  <link rel="manifest" href="./manifest.json">
+  <title>Post Homework • गृहपाठ द्या</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="./config.js"></script>
+  <script src="./i18n.js"></script>
+  <script src="./common.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-title" id="school-name">My School</span>
+        <span class="brand-sub" data-i18n="hwPageTitle">Post Homework</span>
+      </div>
+      <div class="topbar-actions">
+        <span id="net-badge" class="badge"></span>
+        <div id="lang-toggle" class="lang-toggle"></div>
+      </div>
+    </div>
+    <nav class="nav-tabs">
+      <a class="nav-tab" href="./index.html" data-i18n="navScan">Scan</a>
+      <a class="nav-tab active" href="./homework.html" data-i18n="navHomework">Homework</a>
+      <a class="nav-tab" href="./reports.html" data-i18n="navReports">Reports</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <div id="setup-banner" class="alert alert-warning" hidden></div>
+
+    <div id="auth-bar" class="auth-bar" hidden>
+      <span id="auth-user-label"></span>
+      <button id="logout-btn" type="button" class="btn btn-secondary btn-sm" data-i18n="signOutBtn">Sign Out</button>
+    </div>
+
+    <section id="auth-card" class="card" hidden>
+      <h2 data-i18n="teacherLoginTitle">Teacher Login</h2>
+      <p class="muted" data-i18n="teacherLoginSubtitle"></p>
+      <form id="login-form">
+        <div class="field">
+          <label for="login-email" data-i18n="emailLabel">Email</label>
+          <input id="login-email" type="email" required autocomplete="username">
+        </div>
+        <div class="field">
+          <label for="login-password" data-i18n="passwordLabel">Password</label>
+          <input id="login-password" type="password" required autocomplete="current-password">
+        </div>
+        <p id="login-error" class="muted" style="color:var(--danger);"></p>
+        <button id="login-btn" type="submit" class="btn btn-full" data-i18n="signInBtn">Sign In</button>
+      </form>
+    </section>
+
+    <div id="app-main" hidden>
+      <section class="card">
+        <h1 data-i18n="hwPageTitle">Post Homework</h1>
+        <form id="hw-form">
+          <div class="field">
+            <label for="hw-class" data-i18n="hwClassLabel">Class</label>
+            <select id="hw-class" required></select>
+          </div>
+          <div class="field">
+            <label for="hw-title" data-i18n="hwTitleLabel">Subject / Title</label>
+            <input id="hw-title" type="text" required data-i18n-placeholder="hwTitlePlaceholder">
+          </div>
+          <div class="field">
+            <label for="hw-details" data-i18n="hwDetailsLabel">Homework Details</label>
+            <textarea id="hw-details" data-i18n-placeholder="hwDetailsPlaceholder"></textarea>
+          </div>
+          <div class="field">
+            <label for="hw-due" data-i18n="hwDueDateLabel">Due Date (optional)</label>
+            <input id="hw-due" type="date">
+          </div>
+          <div id="hw-feedback" class="alert" hidden></div>
+          <button id="hw-submit" type="submit" class="btn btn-full" data-i18n="hwSubmitBtn">Post Homework</button>
+        </form>
+      </section>
+
+      <section class="card">
+        <h2 data-i18n="hwRecentTitle">Recent Homework</h2>
+        <div id="hw-recent-list"></div>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    I18N.initLangToggle();
+    APP.initNetworkBadge();
+    APP.registerServiceWorker();
+    const setupMissing = APP.showSetupBannerIfNeeded();
+    const db = APP.getClient();
+
+    const classSelect = document.getElementById("hw-class");
+    const hwForm = document.getElementById("hw-form");
+    const feedbackEl = document.getElementById("hw-feedback");
+    const submitBtn = document.getElementById("hw-submit");
+    const recentList = document.getElementById("hw-recent-list");
+
+    // Default due date = tomorrow local date
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    document.getElementById("hw-due").value = APP.formatLocalDate(tomorrow);
+
+    let recentRows = [];
+
+    function showFeedback(text, type) {
+      feedbackEl.hidden = false;
+      feedbackEl.className = `alert alert-${type}`;
+      feedbackEl.textContent = text;
+    }
+
+    async function loadClasses() {
+      const { data, error } = await db.from("classes").select("id,name").order("name");
+      if (error) {
+        showFeedback(error.message, "error");
+        return;
+      }
+      classSelect.innerHTML = "";
+      for (const c of data || []) {
+        const opt = document.createElement("option");
+        opt.value = String(c.id);
+        opt.textContent = c.name;
+        classSelect.appendChild(opt);
+      }
+      await loadRecentHomework();
+    }
+
+    async function loadRecentHomework() {
+      const classId = Number(classSelect.value);
+      if (!classId) {
+        recentRows = [];
+        renderRecentHomework();
+        return;
+      }
+      const { data, error } = await db
+        .from("homework")
+        .select("id,title,details,due_date,created_at")
+        .eq("class_id", classId)
+        .order("created_at", { ascending: false })
+        .limit(15);
+
+      if (error) {
+        showFeedback(error.message, "error");
+        return;
+      }
+      recentRows = data || [];
+      renderRecentHomework();
+    }
+
+    function renderRecentHomework() {
+      recentList.innerHTML = "";
+      if (!recentRows.length) {
+        const p = document.createElement("p");
+        p.className = "muted";
+        p.textContent = I18N.t("hwNone");
+        recentList.appendChild(p);
+        return;
+      }
+
+      for (const h of recentRows) {
+        const card = document.createElement("article");
+        card.className = "hw-card";
+
+        const top = document.createElement("div");
+        top.className = "row-between";
+
+        const title = document.createElement("div");
+        title.className = "hw-title";
+        title.textContent = h.title;
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-danger btn-sm";
+        delBtn.textContent = I18N.t("hwDeleteBtn");
+        delBtn.addEventListener("click", async () => {
+          if (!confirm(I18N.t("hwDeleteConfirm"))) return;
+          const { error } = await db.from("homework").delete().eq("id", h.id);
+          if (error) {
+            showFeedback(error.message, "error");
+            return;
+          }
+          await loadRecentHomework();
+        });
+
+        top.append(title, delBtn);
+        card.appendChild(top);
+
+        if (h.details) {
+          const details = document.createElement("div");
+          details.className = "hw-details";
+          details.textContent = h.details;
+          card.appendChild(details);
+        }
+
+        const meta = document.createElement("div");
+        meta.className = "hw-meta";
+        const dueText = h.due_date
+          ? I18N.t("dueLabel", { date: h.due_date })
+          : I18N.t("noDueDate");
+        const postedDate = h.created_at ? h.created_at.slice(0, 10) : "";
+        meta.textContent = postedDate
+          ? `${dueText} • ${I18N.t("postedLabel", { date: postedDate })}`
+          : dueText;
+        card.appendChild(meta);
+
+        recentList.appendChild(card);
+      }
+    }
+
+    classSelect.addEventListener("change", loadRecentHomework);
+
+    hwForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      feedbackEl.hidden = true;
+      submitBtn.disabled = true;
+      submitBtn.textContent = I18N.t("hwPosting");
+
+      const payload = {
+        class_id: Number(classSelect.value),
+        title: document.getElementById("hw-title").value.trim(),
+        details: document.getElementById("hw-details").value.trim() || null,
+        due_date: document.getElementById("hw-due").value || null
+      };
+
+      const { error } = await db.from("homework").insert(payload);
+
+      submitBtn.disabled = false;
+      submitBtn.textContent = I18N.t("hwSubmitBtn");
+
+      if (error) {
+        showFeedback(error.message, "error");
+        return;
+      }
+
+      document.getElementById("hw-title").value = "";
+      document.getElementById("hw-details").value = "";
+      showFeedback(I18N.t("hwPostedOk"), "success");
+      await loadRecentHomework();
+    });
+
+    window.addEventListener("app:langchange", renderRecentHomework);
+
+    if (!setupMissing) {
+      APP.initTeacherAuth({
+        onSignedIn: loadClasses
+      });
+    }
+  </script>
+</body>
+</html>

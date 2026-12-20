@@ -1,0 +1,527 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1d4ed8">
+  <link rel="manifest" href="./manifest.json">
+  <title>Reports • अनुपस्थित यादी व मासिक अहवाल</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="./config.js"></script>
+  <script src="./i18n.js"></script>
+  <script src="./common.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-title" id="school-name">My School</span>
+        <span class="brand-sub" data-i18n="repPageTitle">Absent List &amp; Monthly Report</span>
+      </div>
+      <div class="topbar-actions">
+        <span id="net-badge" class="badge"></span>
+        <div id="lang-toggle" class="lang-toggle"></div>
+      </div>
+    </div>
+    <nav class="nav-tabs">
+      <a class="nav-tab" href="./index.html" data-i18n="navScan">Scan</a>
+      <a class="nav-tab" href="./homework.html" data-i18n="navHomework">Homework</a>
+      <a class="nav-tab active" href="./reports.html" data-i18n="navReports">Reports</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <div id="setup-banner" class="alert alert-warning" hidden></div>
+
+    <div id="auth-bar" class="auth-bar" hidden>
+      <span id="auth-user-label"></span>
+      <button id="logout-btn" type="button" class="btn btn-secondary btn-sm" data-i18n="signOutBtn">Sign Out</button>
+    </div>
+
+    <section id="auth-card" class="card" hidden>
+      <h2 data-i18n="teacherLoginTitle">Teacher Login</h2>
+      <p class="muted" data-i18n="teacherLoginSubtitle"></p>
+      <form id="login-form">
+        <div class="field">
+          <label for="login-email" data-i18n="emailLabel">Email</label>
+          <input id="login-email" type="email" required autocomplete="username">
+        </div>
+        <div class="field">
+          <label for="login-password" data-i18n="passwordLabel">Password</label>
+          <input id="login-password" type="password" required autocomplete="current-password">
+        </div>
+        <p id="login-error" class="muted" style="color:var(--danger);"></p>
+        <button id="login-btn" type="submit" class="btn btn-full" data-i18n="signInBtn">Sign In</button>
+      </form>
+    </section>
+
+    <div id="app-main" hidden>
+      <div class="tabs-inline no-print">
+        <button id="tab-daily" type="button" class="btn" data-i18n="repAbsentTab">Daily Absent List</button>
+        <button id="tab-monthly" type="button" class="btn btn-secondary" data-i18n="repMonthlyTab">Monthly Report</button>
+      </div>
+
+      <section class="card no-print">
+        <div class="grid-2">
+          <div class="field">
+            <label for="rep-class" data-i18n="repClassLabel">Class</label>
+            <select id="rep-class"></select>
+          </div>
+          <div class="field" id="daily-date-wrap">
+            <label for="rep-date" data-i18n="repDateLabel">Date</label>
+            <input id="rep-date" type="date">
+          </div>
+          <div class="field" id="monthly-date-wrap" hidden>
+            <label for="rep-month" data-i18n="repMonthLabel">Month</label>
+            <input id="rep-month" type="month">
+          </div>
+        </div>
+        <button id="rep-load-btn" type="button" class="btn btn-full" data-i18n="repLoadBtn">Load</button>
+      </section>
+
+      <div id="rep-feedback" class="alert" hidden></div>
+
+      <!-- Daily Absent View -->
+      <section id="daily-panel">
+        <div class="card">
+          <div id="daily-summary" class="alert alert-info"></div>
+          <button id="mark-absent-btn" type="button" class="btn btn-danger btn-full no-print" data-i18n="repMarkRemainingAbsentBtn">
+            Mark Unmarked Students Absent
+          </button>
+        </div>
+
+        <div class="card">
+          <h2 data-i18n="repAbsentListTitle">Not Scanned / Absent Students</h2>
+          <div id="absent-list"></div>
+        </div>
+
+        <div class="card">
+          <h2 data-i18n="repPresentListTitle">Present Students</h2>
+          <div id="present-list"></div>
+        </div>
+      </section>
+
+      <!-- Monthly Report View -->
+      <section id="monthly-panel" hidden>
+        <div class="card">
+          <div class="row-between" style="margin-bottom:10px;">
+            <h2 id="monthly-heading"></h2>
+            <div class="row no-print">
+              <button id="export-csv-btn" type="button" class="btn btn-secondary btn-sm" data-i18n="repExportCsvBtn">Export CSV</button>
+              <button id="print-btn" type="button" class="btn btn-secondary btn-sm" data-i18n="repPrintBtn">Print</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th data-i18n="repColRoll">Roll</th>
+                  <th data-i18n="repColStudent">Student</th>
+                  <th data-i18n="repColPresent">Present</th>
+                  <th data-i18n="repColAbsent">Absent</th>
+                  <th data-i18n="repColRate">Attendance %</th>
+                </tr>
+              </thead>
+              <tbody id="monthly-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    I18N.initLangToggle();
+    APP.initNetworkBadge();
+    APP.registerServiceWorker();
+    const setupMissing = APP.showSetupBannerIfNeeded();
+    const db = APP.getClient();
+
+    const classSelect = document.getElementById("rep-class");
+    const dateInput = document.getElementById("rep-date");
+    const monthInput = document.getElementById("rep-month");
+    const feedbackEl = document.getElementById("rep-feedback");
+
+    const tabDailyBtn = document.getElementById("tab-daily");
+    const tabMonthlyBtn = document.getElementById("tab-monthly");
+    const dailyPanel = document.getElementById("daily-panel");
+    const monthlyPanel = document.getElementById("monthly-panel");
+    const dailyDateWrap = document.getElementById("daily-date-wrap");
+    const monthlyDateWrap = document.getElementById("monthly-date-wrap");
+
+    dateInput.value = APP.formatLocalDate();
+    monthInput.value = APP.formatLocalMonth();
+
+    let activeTab = "daily";
+    let dailyState = { students: [], attendanceMap: new Map(), day: dateInput.value };
+    let monthlyState = { rows: [], className: "", month: monthInput.value };
+
+    function showFeedback(text, type = "info") {
+      feedbackEl.hidden = false;
+      feedbackEl.className = `alert alert-${type}`;
+      feedbackEl.textContent = text;
+    }
+
+    function clearFeedback() {
+      feedbackEl.hidden = true;
+    }
+
+    function switchTab(tab) {
+      activeTab = tab;
+      const isDaily = tab === "daily";
+      dailyPanel.hidden = !isDaily;
+      monthlyPanel.hidden = isDaily;
+      dailyDateWrap.hidden = !isDaily;
+      monthlyDateWrap.hidden = isDaily;
+      tabDailyBtn.className = isDaily ? "btn" : "btn btn-secondary";
+      tabMonthlyBtn.className = isDaily ? "btn btn-secondary" : "btn";
+      loadCurrentReport();
+    }
+
+    async function loadClasses() {
+      const { data, error } = await db.from("classes").select("id,name").order("name");
+      if (error) {
+        showFeedback(error.message, "error");
+        return;
+      }
+      classSelect.innerHTML = "";
+      for (const c of data || []) {
+        const opt = document.createElement("option");
+        opt.value = String(c.id);
+        opt.textContent = c.name;
+        classSelect.appendChild(opt);
+      }
+      await loadCurrentReport();
+    }
+
+    async function loadCurrentReport() {
+      clearFeedback();
+      if (!classSelect.value) return;
+      if (activeTab === "daily") {
+        await loadDailyReport();
+      } else {
+        await loadMonthlyReport();
+      }
+    }
+
+    async function loadDailyReport() {
+      const classId = Number(classSelect.value);
+      const day = dateInput.value || APP.formatLocalDate();
+
+      const { data: students, error: stErr } = await db
+        .from("students")
+        .select("id,name,roll_no")
+        .eq("class_id", classId)
+        .order("roll_no");
+
+      if (stErr) {
+        showFeedback(stErr.message, "error");
+        return;
+      }
+
+      const ids = (students || []).map((s) => s.id);
+      const attendanceMap = new Map();
+
+      if (ids.length) {
+        const { data: att, error: attErr } = await db
+          .from("attendance")
+          .select("student_id,status,scanned_at")
+          .eq("day", day)
+          .in("student_id", ids);
+
+        if (attErr) {
+          showFeedback(attErr.message, "error");
+          return;
+        }
+        for (const row of att || []) {
+          attendanceMap.set(row.student_id, row);
+        }
+      }
+
+      dailyState = { students: students || [], attendanceMap, day };
+      renderDailyReport();
+    }
+
+    async function setStudentStatus(studentId, status) {
+      const day = dailyState.day;
+      const { error } = await db.from("attendance").upsert(
+        {
+          student_id: studentId,
+          day,
+          status,
+          scanned_at: new Date().toISOString()
+        },
+        { onConflict: "student_id,day" }
+      );
+      if (error) {
+        showFeedback(error.message, "error");
+        return;
+      }
+      await loadDailyReport();
+    }
+
+    function renderDailyReport() {
+      const { students, attendanceMap } = dailyState;
+      const absentList = document.getElementById("absent-list");
+      const presentList = document.getElementById("present-list");
+      const summaryEl = document.getElementById("daily-summary");
+
+      absentList.innerHTML = "";
+      presentList.innerHTML = "";
+
+      if (!students.length) {
+        summaryEl.textContent = I18N.t("repNoStudents");
+        return;
+      }
+
+      let presentCount = 0;
+      let absentCount = 0;
+      let unmarkedCount = 0;
+
+      for (const s of students) {
+        const rec = attendanceMap.get(s.id);
+        const status = rec?.status || "unmarked";
+
+        if (status === "present") {
+          presentCount++;
+          const row = document.createElement("div");
+          row.className = "list-item row-between";
+
+          const left = document.createElement("div");
+          const strong = document.createElement("strong");
+          strong.textContent = `${s.roll_no}. ${s.name}`;
+          left.appendChild(strong);
+
+          const actions = document.createElement("div");
+          actions.className = "row";
+          const badge = document.createElement("span");
+          badge.className = "badge badge-present";
+          badge.textContent = I18N.t("repStatusPresent");
+
+          const toggleBtn = document.createElement("button");
+          toggleBtn.type = "button";
+          toggleBtn.className = "btn btn-danger btn-sm no-print";
+          toggleBtn.textContent = I18N.t("repToggleAbsent");
+          toggleBtn.addEventListener("click", () => setStudentStatus(s.id, "absent"));
+
+          actions.append(badge, toggleBtn);
+          row.append(left, actions);
+          presentList.appendChild(row);
+        } else {
+          if (status === "absent") absentCount++;
+          else unmarkedCount++;
+
+          const row = document.createElement("div");
+          row.className = "list-item row-between";
+
+          const left = document.createElement("div");
+          const strong = document.createElement("strong");
+          strong.textContent = `${s.roll_no}. ${s.name}`;
+          left.appendChild(strong);
+
+          const actions = document.createElement("div");
+          actions.className = "row";
+          const badge = document.createElement("span");
+          badge.className = "badge " + (status === "absent" ? "badge-absent" : "badge-unmarked");
+          badge.textContent = status === "absent" ? I18N.t("repStatusAbsent") : I18N.t("repStatusUnmarked");
+
+          const toggleBtn = document.createElement("button");
+          toggleBtn.type = "button";
+          toggleBtn.className = "btn btn-secondary btn-sm no-print";
+          toggleBtn.textContent = I18N.t("repTogglePresent");
+          toggleBtn.addEventListener("click", () => setStudentStatus(s.id, "present"));
+
+          actions.append(badge, toggleBtn);
+          row.append(left, actions);
+          absentList.appendChild(row);
+        }
+      }
+
+      summaryEl.textContent = I18N.t("repSummary", {
+        present: presentCount,
+        absent: absentCount,
+        unmarked: unmarkedCount,
+        total: students.length
+      });
+
+      if (!absentList.children.length) {
+        const p = document.createElement("p");
+        p.className = "muted";
+        p.textContent = "—";
+        absentList.appendChild(p);
+      }
+      if (!presentList.children.length) {
+        const p = document.createElement("p");
+        p.className = "muted";
+        p.textContent = "—";
+        presentList.appendChild(p);
+      }
+    }
+
+    document.getElementById("mark-absent-btn").addEventListener("click", async () => {
+      const { students, attendanceMap, day } = dailyState;
+      const unmarked = students.filter((s) => !attendanceMap.has(s.id));
+      if (!unmarked.length) {
+        showFeedback(I18N.t("repNoUnmarked"), "info");
+        return;
+      }
+      if (!confirm(I18N.t("repConfirmMarkAbsent", { count: unmarked.length, date: day }))) {
+        return;
+      }
+
+      const payload = unmarked.map((s) => ({
+        student_id: s.id,
+        day,
+        status: "absent",
+        scanned_at: new Date().toISOString()
+      }));
+
+      const { error } = await db
+        .from("attendance")
+        .upsert(payload, { onConflict: "student_id,day" });
+
+      if (error) {
+        showFeedback(error.message, "error");
+        return;
+      }
+      showFeedback(I18N.t("repMarkedAbsentDone", { count: unmarked.length, date: day }), "success");
+      await loadDailyReport();
+    });
+
+    async function loadMonthlyReport() {
+      const classId = Number(classSelect.value);
+      const month = monthInput.value || APP.formatLocalMonth();
+      const [yearStr, monthStr] = month.split("-");
+      const year = Number(yearStr);
+      const mon = Number(monthStr);
+      const startDay = `${yearStr}-${monthStr}-01`;
+      const nextMonthDate = new Date(year, mon, 1);
+      const nextStartDay = APP.formatLocalDate(nextMonthDate);
+
+      const { data: students, error: stErr } = await db
+        .from("students")
+        .select("id,name,roll_no")
+        .eq("class_id", classId)
+        .order("roll_no");
+
+      if (stErr) {
+        showFeedback(stErr.message, "error");
+        return;
+      }
+
+      const ids = (students || []).map((s) => s.id);
+      const counts = new Map();
+      for (const s of students || []) {
+        counts.set(s.id, { present: 0, absent: 0 });
+      }
+
+      if (ids.length) {
+        const { data: att, error: attErr } = await db
+          .from("attendance")
+          .select("student_id,status,day")
+          .gte("day", startDay)
+          .lt("day", nextStartDay)
+          .in("student_id", ids);
+
+        if (attErr) {
+          showFeedback(attErr.message, "error");
+          return;
+        }
+        for (const row of att || []) {
+          const entry = counts.get(row.student_id);
+          if (!entry) continue;
+          if (row.status === "present") entry.present++;
+          else if (row.status === "absent") entry.absent++;
+        }
+      }
+
+      const className = classSelect.options[classSelect.selectedIndex]?.textContent || "";
+      const rows = (students || []).map((s) => {
+        const c = counts.get(s.id);
+        const totalRecorded = c.present + c.absent;
+        const rate = totalRecorded > 0 ? Math.round((c.present / totalRecorded) * 100) : 0;
+        return {
+          roll_no: s.roll_no,
+          name: s.name,
+          present: c.present,
+          absent: c.absent,
+          rate
+        };
+      });
+
+      monthlyState = { rows, className, month };
+      renderMonthlyReport();
+    }
+
+    function renderMonthlyReport() {
+      const tbody = document.getElementById("monthly-tbody");
+      const heading = document.getElementById("monthly-heading");
+      heading.textContent = `${monthlyState.className} — ${monthlyState.month}`;
+      tbody.innerHTML = "";
+
+      if (!monthlyState.rows.length) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 5;
+        td.className = "muted";
+        td.textContent = I18N.t("repNoStudents");
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+        return;
+      }
+
+      for (const r of monthlyState.rows) {
+        const tr = document.createElement("tr");
+        const cells = [
+          String(r.roll_no),
+          r.name,
+          String(r.present),
+          String(r.absent),
+          `${r.rate}%`
+        ];
+        for (const text of cells) {
+          const td = document.createElement("td");
+          td.textContent = text;
+          tr.appendChild(td);
+        }
+        tbody.appendChild(tr);
+      }
+    }
+
+    document.getElementById("export-csv-btn").addEventListener("click", () => {
+      const header = ["Roll No", "Student", "Present", "Absent", "Attendance %"];
+      const lines = [header.join(",")];
+      for (const r of monthlyState.rows) {
+        const escapedName = `"${String(r.name).replaceAll('"', '""')}"`;
+        lines.push([r.roll_no, escapedName, r.present, r.absent, `${r.rate}%`].join(","));
+      }
+      // UTF-8 BOM ensures Marathi names open properly in Excel
+      const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `attendance_${monthlyState.className}_${monthlyState.month}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    document.getElementById("print-btn").addEventListener("click", () => window.print());
+    tabDailyBtn.addEventListener("click", () => switchTab("daily"));
+    tabMonthlyBtn.addEventListener("click", () => switchTab("monthly"));
+    document.getElementById("rep-load-btn").addEventListener("click", loadCurrentReport);
+    classSelect.addEventListener("change", loadCurrentReport);
+
+    window.addEventListener("app:langchange", () => {
+      if (activeTab === "daily") renderDailyReport();
+      else renderMonthlyReport();
+    });
+
+    if (!setupMissing) {
+      APP.initTeacherAuth({
+        onSignedIn: loadClasses
+      });
+    }
+  </script>
+</body>
+</html>

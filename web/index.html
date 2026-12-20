@@ -1,0 +1,477 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1d4ed8">
+  <link rel="manifest" href="./manifest.json">
+  <title>Attendance Scanner • हजेरी स्कॅनर</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="https://unpkg.com/html5-qrcode"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="./config.js"></script>
+  <script src="./i18n.js"></script>
+  <script src="./common.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-title" id="school-name">My School</span>
+        <span class="brand-sub" data-i18n="scanPageTitle">Attendance Scanner</span>
+      </div>
+      <div class="topbar-actions">
+        <button id="install-btn" class="btn btn-secondary btn-sm" type="button" hidden data-i18n="installAppBtn">Install App</button>
+        <span id="net-badge" class="badge"></span>
+        <div id="lang-toggle" class="lang-toggle"></div>
+      </div>
+    </div>
+    <nav class="nav-tabs">
+      <a class="nav-tab active" href="./index.html" data-i18n="navScan">Scan</a>
+      <a class="nav-tab" href="./homework.html" data-i18n="navHomework">Homework</a>
+      <a class="nav-tab" href="./reports.html" data-i18n="navReports">Reports</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <div id="setup-banner" class="alert alert-warning" hidden></div>
+
+    <div id="auth-bar" class="auth-bar" hidden>
+      <span id="auth-user-label"></span>
+      <button id="logout-btn" type="button" class="btn btn-secondary btn-sm" data-i18n="signOutBtn">Sign Out</button>
+    </div>
+
+    <section id="auth-card" class="card" hidden>
+      <h2 data-i18n="teacherLoginTitle">Teacher Login</h2>
+      <p class="muted" data-i18n="teacherLoginSubtitle"></p>
+      <form id="login-form">
+        <div class="field">
+          <label for="login-email" data-i18n="emailLabel">Email</label>
+          <input id="login-email" type="email" required autocomplete="username">
+        </div>
+        <div class="field">
+          <label for="login-password" data-i18n="passwordLabel">Password</label>
+          <input id="login-password" type="password" required autocomplete="current-password">
+        </div>
+        <p id="login-error" class="muted" style="color:var(--danger);"></p>
+        <button id="login-btn" type="submit" class="btn btn-full" data-i18n="signInBtn">Sign In</button>
+      </form>
+    </section>
+
+    <div id="app-main" data-allow-guest="true">
+      <section class="card">
+        <div id="reader"></div>
+        <div id="scan-status" class="scan-status" data-i18n="scanReady">Point camera at a student's QR card</div>
+
+        <div class="row-between" style="margin-top:12px;">
+          <span id="sync-status" class="muted"></span>
+          <div class="row">
+            <button id="refresh-roster-btn" type="button" class="btn btn-secondary btn-sm" data-i18n="refreshRosterBtn">Refresh Roster</button>
+            <button id="sync-btn" type="button" class="btn btn-sm" data-i18n="syncNowBtn">Sync Now</button>
+          </div>
+        </div>
+        <div id="roster-status" class="muted" style="margin-top:6px;"></div>
+      </section>
+
+      <section class="card">
+        <h2 data-i18n="manualMarkTitle">Manual Attendance</h2>
+        <div class="grid-2">
+          <div class="field">
+            <label for="manual-class" data-i18n="selectClass">Select Class</label>
+            <select id="manual-class"></select>
+          </div>
+          <div class="field">
+            <label for="manual-student" data-i18n="selectStudent">Select Student</label>
+            <select id="manual-student"></select>
+          </div>
+        </div>
+        <button id="manual-mark-btn" type="button" class="btn btn-full btn-secondary" data-i18n="markPresentBtn">Mark Present</button>
+      </section>
+
+      <section class="card">
+        <h2 id="today-title"></h2>
+        <div id="today-list"></div>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    const QUEUE_KEY = "school_attendance_queue_v1";
+    const TODAY_KEY = "school_scanned_today_v1";
+    const ROSTER_KEY = "school_roster_cache_v1";
+    const CLASSES_KEY = "school_classes_cache_v1";
+
+    I18N.initLangToggle();
+    APP.initNetworkBadge();
+    APP.registerServiceWorker();
+    const setupMissing = APP.showSetupBannerIfNeeded();
+    const db = APP.getClient();
+
+    // PWA install prompt
+    let deferredPrompt = null;
+    const installBtn = document.getElementById("install-btn");
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+      installBtn.hidden = false;
+    });
+    installBtn.addEventListener("click", async () => {
+      if (!deferredPrompt) return;
+      deferredPrompt.prompt();
+      await deferredPrompt.userChoice;
+      deferredPrompt = null;
+      installBtn.hidden = true;
+    });
+
+    function getQueue() {
+      try {
+        return JSON.parse(localStorage.getItem(QUEUE_KEY) || "[]");
+      } catch {
+        return [];
+      }
+    }
+
+    function saveQueue(q) {
+      localStorage.setItem(QUEUE_KEY, JSON.stringify(q));
+      renderSyncStatus();
+    }
+
+    function getTodayLog() {
+      const today = APP.formatLocalDate();
+      try {
+        const parsed = JSON.parse(localStorage.getItem(TODAY_KEY) || "{}");
+        if (parsed.day === today && Array.isArray(parsed.items)) return parsed;
+      } catch {}
+      return { day: today, items: [] };
+    }
+
+    function saveTodayLog(log) {
+      localStorage.setItem(TODAY_KEY, JSON.stringify(log));
+      renderTodayList();
+    }
+
+    function getRoster() {
+      try {
+        return JSON.parse(localStorage.getItem(ROSTER_KEY) || "{}");
+      } catch {
+        return {};
+      }
+    }
+
+    function getClasses() {
+      try {
+        return JSON.parse(localStorage.getItem(CLASSES_KEY) || "[]");
+      } catch {
+        return [];
+      }
+    }
+
+    function beepSuccess() {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = 880;
+        gain.gain.value = 0.08;
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.12);
+      } catch {}
+    }
+
+    function setScanStatus(text, kind = "") {
+      const el = document.getElementById("scan-status");
+      el.textContent = text;
+      el.className = "scan-status" + (kind ? ` ${kind}` : "");
+    }
+
+    function formatStudentLabel(token) {
+      const student = getRoster()[token];
+      if (!student) return token;
+      return `${student.name} (#${student.roll_no})`;
+    }
+
+    function extractToken(rawText) {
+      try {
+        const url = new URL(rawText);
+        return url.searchParams.get("t");
+      } catch {
+        const match = String(rawText || "").match(/[?&]t=([^&]+)/);
+        return match ? decodeURIComponent(match[1]) : null;
+      }
+    }
+
+    function enqueueScan(token) {
+      const today = APP.formatLocalDate();
+      const label = formatStudentLabel(token);
+      const todayLog = getTodayLog();
+      const queue = getQueue();
+
+      const alreadyInLog = todayLog.items.some((x) => x.token === token);
+      const alreadyQueued = queue.some((x) => x.token === token && x.day === today);
+
+      if (alreadyInLog || alreadyQueued) {
+        setScanStatus(I18N.t("scanDuplicate", { label }), "warn");
+        return false;
+      }
+
+      const nowIso = new Date().toISOString();
+      queue.push({ token, day: today, at: nowIso });
+      saveQueue(queue);
+
+      todayLog.items.unshift({ token, at: nowIso, synced: false });
+      saveTodayLog(todayLog);
+
+      setScanStatus(I18N.t("scanMarked", { label }), "ok");
+      navigator.vibrate?.(180);
+      beepSuccess();
+      syncQueue();
+      return true;
+    }
+
+    function onScanSuccess(decodedText) {
+      const token = extractToken(decodedText);
+      if (!token) {
+        setScanStatus(I18N.t("scanInvalid"), "err");
+        return;
+      }
+      enqueueScan(token);
+    }
+
+    let syncing = false;
+    async function syncQueue() {
+      if (syncing || !navigator.onLine || !db) return;
+      const queue = getQueue();
+      if (!queue.length) return;
+
+      const { data: sessionData } = await db.auth.getSession();
+      if (!sessionData?.session) {
+        document.getElementById("sync-status").textContent = I18N.t("syncErrorAuth");
+        return;
+      }
+
+      syncing = true;
+      const syncBtn = document.getElementById("sync-btn");
+      syncBtn.disabled = true;
+      syncBtn.textContent = I18N.t("syncing");
+
+      const remaining = [];
+      let syncedCount = 0;
+      const roster = getRoster();
+      const todayLog = getTodayLog();
+
+      for (const item of queue) {
+        let studentId = roster[item.token]?.id;
+        if (!studentId) {
+          const { data: st, error: lookupErr } = await db
+            .from("students")
+            .select("id,name,roll_no,class_id")
+            .eq("token", item.token)
+            .maybeSingle();
+          if (lookupErr) {
+            remaining.push(item);
+            continue;
+          }
+          if (!st) {
+            // Invalid token; discard so it doesn't block queue forever
+            continue;
+          }
+          studentId = st.id;
+          roster[item.token] = st;
+        }
+
+        const { error: upsertErr } = await db
+          .from("attendance")
+          .upsert(
+            {
+              student_id: studentId,
+              day: item.day,
+              status: "present",
+              scanned_at: item.at
+            },
+            { onConflict: "student_id,day" }
+          );
+
+        if (upsertErr) {
+          remaining.push(item);
+        } else {
+          syncedCount++;
+          const logItem = todayLog.items.find((x) => x.token === item.token);
+          if (logItem) logItem.synced = true;
+        }
+      }
+
+      localStorage.setItem(ROSTER_KEY, JSON.stringify(roster));
+      saveTodayLog(todayLog);
+      saveQueue(remaining);
+
+      syncing = false;
+      syncBtn.disabled = false;
+      syncBtn.textContent = I18N.t("syncNowBtn");
+
+      if (syncedCount > 0) {
+        document.getElementById("sync-status").textContent = I18N.t("syncDone", { count: syncedCount });
+      }
+    }
+
+    async function refreshRosterCache() {
+      if (!db || !navigator.onLine) return;
+      const { data: sessionData } = await db.auth.getSession();
+      if (!sessionData?.session) return;
+
+      const [{ data: classes }, { data: students }] = await Promise.all([
+        db.from("classes").select("id,name").order("name"),
+        db.from("students").select("id,token,name,roll_no,class_id").order("roll_no")
+      ]);
+
+      if (classes) {
+        localStorage.setItem(CLASSES_KEY, JSON.stringify(classes));
+      }
+      if (students) {
+        const map = {};
+        for (const s of students) map[s.token] = s;
+        localStorage.setItem(ROSTER_KEY, JSON.stringify(map));
+      }
+      renderRosterStatus();
+      populateManualSelectors();
+      renderTodayList();
+    }
+
+    function renderSyncStatus() {
+      const q = getQueue();
+      const el = document.getElementById("sync-status");
+      el.textContent = q.length
+        ? I18N.t("scanPendingSync", { count: q.length })
+        : I18N.t("scanAllSynced");
+    }
+
+    function renderRosterStatus() {
+      const count = Object.keys(getRoster()).length;
+      document.getElementById("roster-status").textContent = count
+        ? I18N.t("rosterCached", { count })
+        : "";
+    }
+
+    function renderTodayList() {
+      const log = getTodayLog();
+      document.getElementById("today-title").textContent = I18N.t("todayScannedTitle", {
+        count: log.items.length
+      });
+      const container = document.getElementById("today-list");
+      container.innerHTML = "";
+
+      if (!log.items.length) {
+        const p = document.createElement("p");
+        p.className = "muted";
+        p.textContent = I18N.t("noScansToday");
+        container.appendChild(p);
+        return;
+      }
+
+      for (const item of log.items) {
+        const row = document.createElement("div");
+        row.className = "list-item row-between";
+
+        const left = document.createElement("div");
+        const nameEl = document.createElement("strong");
+        nameEl.textContent = formatStudentLabel(item.token);
+        const timeEl = document.createElement("div");
+        timeEl.className = "muted";
+        timeEl.textContent = new Date(item.at).toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit"
+        });
+        left.append(nameEl, timeEl);
+
+        const badge = document.createElement("span");
+        badge.className = "badge " + (item.synced ? "badge-present" : "badge-offline");
+        badge.textContent = item.synced ? "✓" : "⏳";
+
+        row.append(left, badge);
+        container.appendChild(row);
+      }
+    }
+
+    function populateManualSelectors() {
+      const classSelect = document.getElementById("manual-class");
+      const studentSelect = document.getElementById("manual-student");
+      const classes = getClasses();
+      const roster = Object.values(getRoster()).sort((a, b) => a.roll_no - b.roll_no);
+
+      const prevClass = classSelect.value;
+      classSelect.innerHTML = "";
+      const allOpt = document.createElement("option");
+      allOpt.value = "";
+      allOpt.textContent = I18N.t("allClasses");
+      classSelect.appendChild(allOpt);
+      for (const c of classes) {
+        const opt = document.createElement("option");
+        opt.value = String(c.id);
+        opt.textContent = c.name;
+        classSelect.appendChild(opt);
+      }
+      if (prevClass) classSelect.value = prevClass;
+
+      function fillStudents() {
+        const selectedClass = classSelect.value;
+        studentSelect.innerHTML = "";
+        const filtered = selectedClass
+          ? roster.filter((s) => String(s.class_id) === selectedClass)
+          : roster;
+        for (const s of filtered) {
+          const opt = document.createElement("option");
+          opt.value = s.token;
+          opt.textContent = `${s.roll_no}. ${s.name}`;
+          studentSelect.appendChild(opt);
+        }
+      }
+
+      classSelect.onchange = fillStudents;
+      fillStudents();
+    }
+
+    document.getElementById("sync-btn").addEventListener("click", syncQueue);
+    document.getElementById("refresh-roster-btn").addEventListener("click", refreshRosterCache);
+    document.getElementById("manual-mark-btn").addEventListener("click", () => {
+      const token = document.getElementById("manual-student").value;
+      if (token) enqueueScan(token);
+    });
+    window.addEventListener("online", syncQueue);
+    window.addEventListener("app:langchange", () => {
+      renderSyncStatus();
+      renderRosterStatus();
+      renderTodayList();
+      populateManualSelectors();
+    });
+
+    renderSyncStatus();
+    renderRosterStatus();
+    renderTodayList();
+    populateManualSelectors();
+
+    if (!setupMissing) {
+      APP.initTeacherAuth({
+        onSignedIn: async () => {
+          await refreshRosterCache();
+          await syncQueue();
+        }
+      });
+    }
+
+    if (window.Html5QrcodeScanner) {
+      const scanner = new Html5QrcodeScanner(
+        "reader",
+        {
+          fps: 10,
+          qrbox: { width: 240, height: 240 },
+          rememberLastUsedCamera: true
+        },
+        false
+      );
+      scanner.render(onScanSuccess);
+    }
+  </script>
+</body>
+</html>

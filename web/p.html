@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Daily Homework • दैनिक गृहपाठ</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="./config.js"></script>
+  <script src="./i18n.js"></script>
+  <script src="./common.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-title" id="school-name">My School</span>
+        <span class="brand-sub" data-i18n="parentHomeworkTitle">Daily Homework</span>
+      </div>
+      <div class="topbar-actions">
+        <div id="lang-toggle" class="lang-toggle"></div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="setup-banner" class="alert alert-warning" hidden></div>
+
+    <section class="card" id="student-banner" hidden>
+      <h1 id="student-name"></h1>
+      <div class="muted" id="class-name"></div>
+    </section>
+
+    <section id="hw-container" class="card">
+      <p class="muted" id="hw-status" data-i18n="loadingHomework">Loading homework...</p>
+      <div id="hw-list"></div>
+    </section>
+
+    <p class="muted" style="text-align:center;" data-i18n="parentTip"></p>
+  </main>
+
+  <script>
+    I18N.initLangToggle();
+    const setupMissing = APP.showSetupBannerIfNeeded();
+    const db = APP.getClient();
+    const token = new URLSearchParams(window.location.search).get("t");
+
+    let cachedRows = null;
+
+    function renderHomework() {
+      const statusEl = document.getElementById("hw-status");
+      const listEl = document.getElementById("hw-list");
+      const bannerEl = document.getElementById("student-banner");
+      const studentEl = document.getElementById("student-name");
+      const classEl = document.getElementById("class-name");
+
+      listEl.innerHTML = "";
+
+      if (!token) {
+        bannerEl.hidden = true;
+        statusEl.hidden = false;
+        statusEl.textContent = I18N.t("invalidCard");
+        return;
+      }
+
+      if (cachedRows === null) {
+        statusEl.hidden = false;
+        statusEl.textContent = I18N.t("loadingHomework");
+        return;
+      }
+
+      if (!cachedRows.length) {
+        bannerEl.hidden = true;
+        statusEl.hidden = false;
+        statusEl.textContent = I18N.t("invalidCard");
+        return;
+      }
+
+      bannerEl.hidden = false;
+      studentEl.textContent = cachedRows[0].student_name;
+      classEl.textContent = cachedRows[0].class_name;
+
+      const items = cachedRows.filter((row) => row.title);
+      if (!items.length) {
+        statusEl.hidden = false;
+        statusEl.textContent = I18N.t("noHomeworkToday");
+        return;
+      }
+
+      statusEl.hidden = true;
+      for (const h of items) {
+        const card = document.createElement("article");
+        card.className = "hw-card";
+
+        const title = document.createElement("div");
+        title.className = "hw-title";
+        title.textContent = h.title;
+        card.appendChild(title);
+
+        if (h.details) {
+          const details = document.createElement("div");
+          details.className = "hw-details";
+          details.textContent = h.details;
+          card.appendChild(details);
+        }
+
+        const meta = document.createElement("div");
+        meta.className = "hw-meta";
+        const dueText = h.due_date
+          ? I18N.t("dueLabel", { date: h.due_date })
+          : I18N.t("noDueDate");
+        const postedDate = h.created_at ? h.created_at.slice(0, 10) : "";
+        meta.textContent = postedDate
+          ? `${dueText} • ${I18N.t("postedLabel", { date: postedDate })}`
+          : dueText;
+        card.appendChild(meta);
+
+        listEl.appendChild(card);
+      }
+    }
+
+    async function loadHomework() {
+      if (setupMissing || !db || !token) {
+        if (!token) cachedRows = [];
+        renderHomework();
+        return;
+      }
+      const { data, error } = await db.rpc("get_homework", { p_token: token });
+      if (error) {
+        document.getElementById("hw-status").textContent = error.message;
+        return;
+      }
+      cachedRows = data || [];
+      renderHomework();
+    }
+
+    window.addEventListener("app:langchange", renderHomework);
+    loadHomework();
+  </script>
+</body>
+</html>

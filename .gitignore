@@ -1,0 +1,24 @@
+# Secrets & local environment
+.env
+.env.*
+**/.env
+**/.env.*
+
+# Dependencies & build artifacts
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+.output/
+**/.output/
+.nitro/
+**/.nitro/
+.wrangler/
+**/.wrangler/
+
+# Python & OS
+__pycache__/
+**/__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
