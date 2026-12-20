@@ -37,6 +37,13 @@ export async function compressHomeworkPhoto(file: File, maxDim = 960, quality = 
     const ctx = canvas.getContext("2d")!;
     ctx.drawImage(img, 0, 0, width, height);
     return canvas.toDataURL("image/jpeg", quality);
+  } catch {
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result ?? ""));
+      reader.onerror = () => reject(new Error("Could not read selected image file."));
+      reader.readAsDataURL(file);
+    });
   } finally {
     URL.revokeObjectURL(objectUrl);
   }

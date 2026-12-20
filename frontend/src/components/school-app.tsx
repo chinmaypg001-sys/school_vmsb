@@ -4113,12 +4113,13 @@ export function ParentPage() {
     try {
       const photoDataUrl = await compressHomeworkPhoto(file);
 
-      // Prefer server-side Edge Function (ai-check-homework) so status & score are computed on the server
-      const edgeRes = await db.functions
-        .invoke("ai-check-homework", {
+      // Prefer server-side Edge Function (ai-check-homework) with 6s timeout so fallback is fast
+      const edgeRes = await withAuthTimeout(
+        db.functions.invoke("ai-check-homework", {
           body: { token, homeworkId: hw.homework_id, photoDataUrl, marathi },
-        })
-        .catch(() => null);
+        }),
+        6000
+      ).catch(() => null);
 
       const edgeData = edgeRes?.data as {
         ok?: boolean;
@@ -4496,7 +4497,6 @@ export function ParentPage() {
                           <input
                             type="file"
                             accept="image/*"
-                            capture="environment"
                             disabled={isBusy}
                             style={{ display: "none" }}
                             onChange={(e) => {
@@ -4508,8 +4508,10 @@ export function ParentPage() {
                         </label>
                       </div>
 
-                      {msg && msg.kind === "err" ? (
-                        <p className="auth-error">{msg.text}</p>
+                      {msg ? (
+                        <p className={msg.kind === "err" ? "auth-error" : "hw-ai-feedback-text"}>
+                          {msg.text}
+                        </p>
                       ) : null}
                     </article>
                   );
