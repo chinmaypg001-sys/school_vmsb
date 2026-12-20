@@ -750,9 +750,7 @@ function TeacherAuthForm({
   onSuccess?: (() => void) | undefined;
 }) {
   const { lang } = useAppLanguage();
-  const [mode, setMode] = useState<"signin" | "setup" | "forgot" | "magic">("signin");
-  const [slotOpen, setSlotOpen] = useState(false);
-  const [teacherName, setTeacherName] = useState("Pralhad Gavade");
+  const [mode, setMode] = useState<"signin" | "forgot" | "magic">("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -760,19 +758,6 @@ function TeacherAuthForm({
   const [needsConfirmEmail, setNeedsConfirmEmail] = useState(false);
   const [resending, setResending] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-
-  useEffect(() => {
-    if (disabled) return;
-    const db = getSupabaseClient();
-    if (!db) return;
-    db.rpc("is_teacher_slot_open").then(({ data, error: slotErr }) => {
-      if (!slotErr && data === true) {
-        setSlotOpen(true);
-      } else {
-        setSlotOpen(false);
-      }
-    });
-  }, [disabled]);
 
   async function handleResendConfirm() {
     const db = getSupabaseClient();
@@ -857,18 +842,6 @@ function TeacherAuthForm({
         if (data.session) {
           const { data: allowed, error: rpcErr } = await db.rpc("is_teacher");
           if (!rpcErr && allowed === false) {
-            const { data: isOpen } = await db.rpc("is_teacher_slot_open");
-            if (isOpen === true) {
-              const { error: claimErr } = await db.rpc("claim_first_teacher", {
-                p_full_name: teacherName.trim() || "Pralhad Gavade",
-              });
-              if (!claimErr) {
-                setSlotOpen(false);
-                setSharedSession(data.session);
-                onSuccess?.();
-                return;
-              }
-            }
             await db.auth.signOut();
             setSharedSession(null);
             setError(
@@ -882,70 +855,6 @@ function TeacherAuthForm({
           }
           setSharedSession(data.session);
         }
-        onSuccess?.();
-      } else if (mode === "setup") {
-        const trimmedEmail = email.trim();
-        const trimmedName = teacherName.trim() || "Pralhad Gavade";
-        let activeSession: Session | null = null;
-
-        // Try signUp first; if user already exists in auth.users, fall back to signInWithPassword
-        const { data: signUpData, error: signUpErr } = await withAuthTimeout(
-          db.auth.signUp({
-            email: trimmedEmail,
-            password,
-            options: {
-              emailRedirectTo: `${window.location.origin}/teacher`,
-              data: { full_name: trimmedName },
-            },
-          }),
-          15000
-        );
-
-        if (signUpErr && /already registered|already exists/i.test(signUpErr.message)) {
-          const { data: signInData, error: signInErr } = await withAuthTimeout(
-            db.auth.signInWithPassword({ email: trimmedEmail, password }),
-            15000
-          );
-          if (signInErr) {
-            setSubmitting(false);
-            setError(formatBackendError(signInErr));
-            return;
-          }
-          activeSession = signInData.session;
-        } else if (signUpErr) {
-          setSubmitting(false);
-          setError(formatBackendError(signUpErr));
-          return;
-        } else {
-          activeSession = signUpData.session;
-        }
-
-        if (!activeSession) {
-          setSubmitting(false);
-          setNotice(
-            tr(
-              lang,
-              `Check ${trimmedEmail} to confirm your email, then sign in once to lock this account.`,
-              `${trimmedEmail} वर पुष्टीकरण ईमेल तपासा आणि खाते लॉक करण्यासाठी एकदा साइन इन करा.`
-            )
-          );
-          setMode("signin");
-          return;
-        }
-
-        const { error: claimErr } = await db.rpc("claim_first_teacher", {
-          p_full_name: trimmedName,
-        });
-        setSubmitting(false);
-        if (claimErr) {
-          await db.auth.signOut();
-          setSharedSession(null);
-          setError(formatBackendError(claimErr));
-          return;
-        }
-
-        setSlotOpen(false);
-        setSharedSession(activeSession);
         onSuccess?.();
       } else if (mode === "forgot") {
         const { error: resetErr } = await withAuthTimeout(
@@ -1001,22 +910,6 @@ function TeacherAuthForm({
         >
           {tr(lang, "Sign in", "साइन इन")}
         </button>
-        {slotOpen ? (
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "setup"}
-            className={`filter-pill${mode === "setup" ? " is-selected" : ""}`}
-            onClick={() => {
-              setMode("setup");
-              setError("");
-              setNotice("");
-              setNeedsConfirmEmail(false);
-            }}
-          >
-            {tr(lang, "One-time setup", "एकदाच सेटअप")}
-          </button>
-        ) : null}
         <button
           type="button"
           role="tab"
@@ -1045,20 +938,6 @@ function TeacherAuthForm({
         style={fullWidth ? { maxWidth: "100%" } : undefined}
         onSubmit={handleSubmit}
       >
-        {mode === "setup" ? (
-          <label className="form-field">
-            <span>{tr(lang, "Teacher Name", "शिक्षकाचे नाव")}</span>
-            <input
-              type="text"
-              required
-              value={teacherName}
-              onChange={(e) => setTeacherName(e.target.value)}
-              placeholder="Pralhad Gavade"
-              autoComplete="name"
-            />
-          </label>
-        ) : null}
-
         <label className="form-field">
           <span>{tr(lang, "Teacher Email", "शिक्षक ईमेल")}</span>
           <input
@@ -1071,7 +950,7 @@ function TeacherAuthForm({
           />
         </label>
 
-        {mode === "signin" || mode === "setup" ? (
+        {mode === "signin" ? (
           <label className="form-field">
             <span>{tr(lang, "Password", "पासवर्ड")}</span>
             <input
@@ -1080,7 +959,7 @@ function TeacherAuthForm({
               minLength={6}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              autoComplete={mode === "setup" ? "new-password" : "current-password"}
+              autoComplete="current-password"
             />
           </label>
         ) : null}
@@ -1106,20 +985,16 @@ function TeacherAuthForm({
           disabled={submitting || disabled}
         >
           {submitting
-            ? mode === "setup"
-              ? tr(lang, "Locking teacher account...", "शिक्षक खाते लॉक करत आहे...")
-              : mode === "forgot"
-                ? tr(lang, "Sending reset link...", "रीसेट लिंक पाठवत आहे...")
-                : mode === "magic"
-                  ? tr(lang, "Sending login link...", "लॉगिन लिंक पाठवत आहे...")
-                  : tr(lang, "Signing in...", "साइन इन करत आहे...")
-            : mode === "setup"
-              ? tr(lang, "Save & Lock Teacher Account", "शिक्षक खाते जतन व लॉक करा")
-              : mode === "forgot"
-                ? tr(lang, "Send Password Reset Link", "पासवर्ड रीसेट लिंक पाठवा")
-                : mode === "magic"
-                  ? tr(lang, "Send 1-Click Login Link", "१-क्लिक लॉगिन लिंक पाठवा")
-                  : tr(lang, "Sign in to Teacher Portal", "शिक्षक पोर्टलमध्ये साइन इन करा")}{" "}
+            ? mode === "forgot"
+              ? tr(lang, "Sending reset link...", "रीसेट लिंक पाठवत आहे...")
+              : mode === "magic"
+                ? tr(lang, "Sending login link...", "लॉगिन लिंक पाठवत आहे...")
+                : tr(lang, "Signing in...", "साइन इन करत आहे...")
+            : mode === "forgot"
+              ? tr(lang, "Send Password Reset Link", "पासवर्ड रीसेट लिंक पाठवा")
+              : mode === "magic"
+                ? tr(lang, "Send 1-Click Login Link", "१-क्लिक लॉगिन लिंक पाठवा")
+                : tr(lang, "Sign in to Teacher Portal", "शिक्षक पोर्टलमध्ये साइन इन करा")}{" "}
           <ArrowRight size={18} />
         </button>
 
